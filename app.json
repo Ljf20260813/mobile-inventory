@@ -1,22 +1,24 @@
 {
   "expo": {
-    "name": "expo-template",
-    "slug": "expo-template",
+    "name": "盘点扫码",
+    "slug": "pandian-saoma",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
-      "buildNumber": "1"
+      "buildNumber": "1",
+      "bundleIdentifier": "com.miaoda.appddtl5wrdaqyp"
     },
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#ffffff"
+        "backgroundColor": "#1565C0"
       },
       "predictiveBackGestureEnabled": false,
-      "versionCode": 1
+      "versionCode": 1,
+      "package": "com.miaoda.appddtl5wrdaqyp"
     },
     "web": {
       "bundler": "metro",
@@ -27,13 +29,29 @@
       "expo-asset",
       "expo-sqlite",
       "expo-font",
-      "expo-system-ui"
+      "expo-system-ui",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "允许 $(PRODUCT_NAME) 访问相机以进行商品条码扫描",
+          "microphonePermission": "允许 $(PRODUCT_NAME) 访问麦克风",
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "允许 $(PRODUCT_NAME) 访问相机以拍摄条码图片",
+          "photosPermission": "允许 $(PRODUCT_NAME) 访问相册以选择条码图片"
+        }
+      ]
     ],
     "router": {
       "root": "src"
     },
     "experiments": {
       "typedRoutes": true
-    }
+    },
+    "scheme": "appddtl5wrdaqyp"
   }
 }
