@@ -1,104 +1,128 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import type { InventoryRecord, QueryHistory, AccountSet } from '@/types/types';
+import type { ApiConfig } from '@/types/types';
 
-const KEYS = {
-  INVENTORY: 'pandian_inventory',
-  HISTORY: 'pandian_history',
-  ACCOUNT_SETS: 'pandian_account_sets',
-  ACTIVE_ACCOUNT: 'pandian_active_account',
+const STORAGE_KEYS = {
+  API_CONFIG: '@api_config',
+  AUTH_TOKEN: '@auth_token',
 };
 
-// ===== 盘点记录 =====
-export async function getInventoryRecords(): Promise<InventoryRecord[]> {
-  const raw = await AsyncStorage.getItem(KEYS.INVENTORY);
-  return raw ? JSON.parse(raw) : [];
-}
-
-export async function saveInventoryRecord(record: InventoryRecord): Promise<void> {
-  const records = await getInventoryRecords();
-  const idx = records.findIndex(r => r.id === record.id);
-  if (idx >= 0) {
-    records[idx] = record;
-  } else {
-    records.unshift(record);
+// ===== API 配置 =====
+export async function getApiConfig(): Promise<ApiConfig | null> {
+  try {
+    const data = await AsyncStorage.getItem(STORAGE_KEYS.API_CONFIG);
+    return data ? JSON.parse(data) : null;
+  } catch {
+    return null;
   }
-  await AsyncStorage.setItem(KEYS.INVENTORY, JSON.stringify(records));
 }
 
-export async function deleteInventoryRecord(id: string): Promise<void> {
-  const records = await getInventoryRecords();
-  const updated = records.filter(r => r.id !== id);
-  await AsyncStorage.setItem(KEYS.INVENTORY, JSON.stringify(updated));
+export async function saveApiConfig(config: ApiConfig): Promise<void> {
+  await AsyncStorage.setItem(STORAGE_KEYS.API_CONFIG, JSON.stringify(config));
 }
 
-export async function clearInventoryRecords(): Promise<void> {
-  await AsyncStorage.removeItem(KEYS.INVENTORY);
+// ===== 测试 API 连接 =====
+export async function testApiConnection(baseUrl: string): Promise<{ success: boolean; message: string }> {
+  try {
+    const startTime = Date.now();
+    const response = await fetch(`${baseUrl}/api/health`, {
+      method: 'GET',
+      headers: { 'Content-Type': 'application/json' },
+    });
+    const elapsed = Date.now() - startTime;
+
+    if (response.ok) {
+      return {
+        success: true,
+        message: `连接成功 (${elapsed}ms)`,
+      };
+    } else {
+      return {
+        success: false,
+        message: `HTTP ${response.status}: ${response.statusText}`,
+      };
+    }
+  } catch (error) {
+    return {
+      success: false,
+      message: error instanceof Error ? error.message : '连接失败，请检查地址和网络',
+    };
+  }
+}
+
+// ===== Token 管理 =====
+export async function saveToken(token: string): Promise<void> {
+  await AsyncStorage.setItem(STORAGE_KEYS.AUTH_TOKEN, token);
+}
+
+export async function getToken(): Promise<string | null> {
+  return await AsyncStorage.getItem(STORAGE_KEYS.AUTH_TOKEN);
+}
+
+export async function clearToken(): Promise<void> {
+  await AsyncStorage.removeItem(STORAGE_KEYS.AUTH_TOKEN);
+}
+
+// ===== 盘点记录（本地存储） =====
+export async function saveInventoryRecord(record: any): Promise<void> {
+  try {
+    const raw = await AsyncStorage.getItem('@inventory_records');
+    const records = raw ? JSON.parse(raw) : [];
+    records.unshift(record);
+    await AsyncStorage.setItem('@inventory_records', JSON.stringify(records));
+  } catch (error) {
+    console.error('保存盘点记录失败:', error);
+  }
 }
 
 // ===== 查询历史 =====
-export async function getQueryHistory(): Promise<QueryHistory[]> {
-  const raw = await AsyncStorage.getItem(KEYS.HISTORY);
-  return raw ? JSON.parse(raw) : [];
+const HISTORY_KEY = '@query_history';
+
+export async function getQueryHistory(): Promise<any[]> {
+  try {
+    const raw = await AsyncStorage.getItem(HISTORY_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
 }
 
-export async function addQueryHistory(item: QueryHistory): Promise<void> {
-  const history = await getQueryHistory();
-  // 去重：同一条码只保留最新一条
-  const filtered = history.filter(h => h.barcode !== item.barcode);
-  const updated = [item, ...filtered].slice(0, 50); // 最多保留50条
-  await AsyncStorage.setItem(KEYS.HISTORY, JSON.stringify(updated));
+export async function addQueryHistory(item: any): Promise<void> {
+  try {
+    const history = await getQueryHistory();
+    const filtered = history.filter((h: any) => h.barcode !== item.barcode);
+    const updated = [item, ...filtered].slice(0, 50);
+    await AsyncStorage.setItem(HISTORY_KEY, JSON.stringify(updated));
+  } catch (error) {
+    console.error('保存查询历史失败:', error);
+  }
 }
 
 export async function clearQueryHistory(): Promise<void> {
-  await AsyncStorage.removeItem(KEYS.HISTORY);
-}
-
-// ===== 帐套配置 =====
-export async function getAccountSets(): Promise<AccountSet[]> {
-  const raw = await AsyncStorage.getItem(KEYS.ACCOUNT_SETS);
-  if (raw) return JSON.parse(raw);
-  // 默认示例帐套
-  const defaults: AccountSet[] = [
-    {
-      id: 'default',
-      name: '默认帐套',
-      host: '192.168.1.100',
-      port: 1433,
-      database: 'inventory',
-      username: 'sa',
-      is_default: true,
-      status: 'unknown',
-    },
-  ];
-  await AsyncStorage.setItem(KEYS.ACCOUNT_SETS, JSON.stringify(defaults));
-  return defaults;
-}
-
-export async function saveAccountSet(set: AccountSet): Promise<void> {
-  const sets = await getAccountSets();
-  const idx = sets.findIndex(s => s.id === set.id);
-  if (idx >= 0) {
-    sets[idx] = set;
-  } else {
-    sets.push(set);
+  try {
+    await AsyncStorage.removeItem(HISTORY_KEY);
+  } catch (error) {
+    console.error('清除查询历史失败:', error);
   }
-  await AsyncStorage.setItem(KEYS.ACCOUNT_SETS, JSON.stringify(sets));
 }
 
-export async function deleteAccountSet(id: string): Promise<void> {
-  const sets = await getAccountSets();
-  const updated = sets.filter(s => s.id !== id);
-  await AsyncStorage.setItem(KEYS.ACCOUNT_SETS, JSON.stringify(updated));
+// ============================================================
+// ⭐ 新增：当前盘点单管理（全局联动）
+// ============================================================
+
+const CURRENT_SHEET_KEY = '@current_sheet';
+
+export async function getCurrentSheetId(): Promise<string | null> {
+  try {
+    return await AsyncStorage.getItem(CURRENT_SHEET_KEY);
+  } catch {
+    return null;
+  }
 }
 
-export async function getActiveAccountId(): Promise<string> {
-  const raw = await AsyncStorage.getItem(KEYS.ACTIVE_ACCOUNT);
-  if (raw) return raw;
-  const sets = await getAccountSets();
-  const def = sets.find(s => s.is_default);
-  return def?.id ?? sets[0]?.id ?? 'default';
+export async function setCurrentSheetId(sheetId: string): Promise<void> {
+  await AsyncStorage.setItem(CURRENT_SHEET_KEY, sheetId);
 }
 
-export async function setActiveAccountId(id: string): Promise<void> {
-  await AsyncStorage.setItem(KEYS.ACTIVE_ACCOUNT, id);
+export async function clearCurrentSheetId(): Promise<void> {
+  await AsyncStorage.removeItem(CURRENT_SHEET_KEY);
 }

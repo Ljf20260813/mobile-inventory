@@ -18,14 +18,19 @@
       },
       "predictiveBackGestureEnabled": false,
       "versionCode": 1,
-      "package": "com.miaoda.appddtl5wrdaqyp"
+      "package": "com.miaoda.appddtl5wrdaqyp",
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.INTERNET"
+      ],
+      "usesCleartextTraffic": true
     },
     "web": {
       "bundler": "metro",
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
-      "expo-router",
       "expo-asset",
       "expo-sqlite",
       "expo-font",
@@ -44,14 +49,18 @@
           "cameraPermission": "允许 $(PRODUCT_NAME) 访问相机以拍摄条码图片",
           "photosPermission": "允许 $(PRODUCT_NAME) 访问相册以选择条码图片"
         }
-      ]
+      ],
+      "@sentry/react-native",
+      "expo-router"
     ],
-    "router": {
-      "root": "src"
-    },
     "experiments": {
       "typedRoutes": true
     },
-    "scheme": "appddtl5wrdaqyp"
+    "scheme": "appddtl5wrdaqyp",
+    "extra": {
+      "eas": {
+        "projectId": "abcf8cf2-c094-496a-8886-2d6f824fc1bf"
+      }
+    }
   }
 }

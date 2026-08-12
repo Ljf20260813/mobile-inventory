@@ -34,39 +34,89 @@ export default function HomeScreen() {
   const [loadingConn, setLoadingConn] = useState(false);
 
   const loadData = useCallback(async () => {
-    const [sets, activeId, records, history] = await Promise.all([
-      getAccountSets(),
-      getActiveAccountId(),
-      getInventoryRecords(),
-      getQueryHistory(),
-    ]);
-    const active = sets.find(s => s.id === activeId) ?? sets[0] ?? null;
-    setActiveAccount(active);
-    setInventoryCount(records.length);
-    setHistoryCount(history.length);
+    console.log('🔄 [Home] ===== 加载数据 =====');
+    try {
+      const [sets, activeId, records, history] = await Promise.all([
+        getAccountSets(),
+        getActiveAccountId(),
+        getInventoryRecords(),
+        getQueryHistory(),
+      ]);
+      console.log('📋 [Home] 获取到的帐套列表:', sets.length);
+      console.log('📋 [Home] 当前激活帐套ID:', activeId);
+      console.log('📋 [Home] 盘点记录数:', records.length);
+      console.log('📋 [Home] 历史记录数:', history.length);
+      
+      const active = sets.find(s => s.id === activeId) ?? sets[0] ?? null;
+      console.log('✅ [Home] 当前帐套:', active?.name || '无');
+      setActiveAccount(active);
+      setInventoryCount(records.length);
+      setHistoryCount(history.length);
+    } catch (error) {
+      console.error('❌ [Home] 加载数据失败:', error);
+    }
+    console.log('🔄 [Home] ===== 加载数据结束 =====');
   }, []);
 
   useFocusEffect(useCallback(() => {
+    console.log('👀 [Home] 页面获得焦点');
     loadData();
   }, [loadData]));
 
   const checkConnectivity = async () => {
-    if (!activeAccount || loadingConn) return;
+    console.log('🔍 [Home] ===== 点击测试连接 =====');
+    
+    if (!activeAccount) {
+      console.log('❌ [Home] 没有帐套，无法测试');
+      setConnectivity('disconnected');
+      return;
+    }
+    
+    if (loadingConn) {
+      console.log('⏳ [Home] 测试正在运行，忽略重复点击');
+      return;
+    }
+    
+    console.log('📋 [Home] 当前帐套信息:', {
+      id: activeAccount.id,
+      name: activeAccount.name,
+      host: activeAccount.host,
+      port: activeAccount.port,
+      database: activeAccount.database,
+    });
+    
     setLoadingConn(true);
     setConnectivity('testing');
+    console.log('🔄 [Home] 状态设置为 testing');
+    
     try {
+      console.log('📤 [Home] 调用 testAccountConnectivity...');
       const result = await testAccountConnectivity(activeAccount);
-      setConnectivity(result.success ? 'connected' : 'disconnected');
-    } catch {
+      console.log('📥 [Home] 测试结果:', result);
+      
+      if (result.success) {
+        console.log('✅ [Home] 连接成功！');
+        setConnectivity('connected');
+      } else {
+        console.log('❌ [Home] 连接失败:', result.message);
+        setConnectivity('disconnected');
+      }
+    } catch (error) {
+      console.log('❌ [Home] 测试异常:', error);
       setConnectivity('disconnected');
     } finally {
       setLoadingConn(false);
+      console.log('🔍 [Home] ===== 测试连接结束 =====');
     }
   };
 
   const handleManualSearch = () => {
     const code = manualBarcode.trim();
-    if (!code) return;
+    if (!code) {
+      console.log('⚠️ [Home] 条码为空，不跳转');
+      return;
+    }
+    console.log('🔍 [Home] 手动查询条码:', code);
     router.push({ pathname: '/(tabs)/scan', params: { barcode: code } } as never);
     setManualBarcode('');
   };
@@ -77,7 +127,7 @@ export default function HomeScreen() {
   return (
     <View className="flex-1 bg-background">
       <StatusBar style="light" backgroundColor="#1565C0" />
-      {/* 顶部蓝色 Header */}
+      
       <View
         style={{ paddingTop: insets.top + 12, paddingBottom: 20 }}
         className="bg-primary px-5"
@@ -158,7 +208,10 @@ export default function HomeScreen() {
           <Pressable
             className="flex-1 bg-primary rounded-xl p-4 items-center active:opacity-80"
             style={{ borderCurve: 'continuous' }}
-            onPress={() => router.push('/(tabs)/scan' as never)}
+            onPress={() => {
+              console.log('📱 [Home] 跳转到扫码页面');
+              router.push('/(tabs)/scan' as never);
+            }}
           >
             <ScanLine size={32} color="#FFFFFF" />
             <Text className="text-primary-foreground font-semibold mt-2 text-sm">扫码查询</Text>
@@ -167,7 +220,10 @@ export default function HomeScreen() {
           <Pressable
             className="flex-1 bg-card border border-border rounded-xl p-4 items-center active:opacity-80"
             style={{ borderCurve: 'continuous' }}
-            onPress={() => router.push('/(tabs)/inventory' as never)}
+            onPress={() => {
+              console.log('📱 [Home] 跳转到盘点记录页面');
+              router.push('/(tabs)/inventory' as never);
+            }}
           >
             <ClipboardList size={32} color="#1565C0" />
             <Text className="text-foreground font-semibold mt-2 text-sm">盘点记录</Text>
@@ -179,7 +235,10 @@ export default function HomeScreen() {
         <Pressable
           className="bg-card rounded-xl p-4 border border-border flex-row items-center justify-between active:opacity-80"
           style={{ borderCurve: 'continuous' }}
-          onPress={() => router.push('/(tabs)/scan' as never)}
+          onPress={() => {
+            console.log('📱 [Home] 跳转到查询历史');
+            router.push('/(tabs)/scan' as never);
+          }}
         >
           <View className="flex-row items-center gap-3">
             <View className="w-10 h-10 rounded-full bg-secondary items-center justify-center">

@@ -7,6 +7,7 @@ import {
   TextInput,
   KeyboardAvoidingView,
   ScrollView,
+  Alert,
 } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -14,23 +15,49 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CameraView, useCameraPermissions, BarcodeScanningResult } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
 import * as Haptics from 'expo-haptics';
-import { ScanLine, Flashlight, FlashlightOff, Image as ImageIcon, X, Search, Clock, Trash2 } from 'lucide-react-native';
+import {
+  ScanLine,
+  Flashlight,
+  FlashlightOff,
+  Image as ImageIcon,
+  X,
+  Search,
+  Clock,
+  Trash2,
+  RefreshCw,
+} from 'lucide-react-native';
 import { queryProductByBarcode } from '@/db/api';
-import { addQueryHistory, getQueryHistory, getActiveAccountId, clearQueryHistory } from '@/lib/store';
-import type { Product, QueryHistory } from '@/types/types';
+import {
+  addQueryHistory,
+  getQueryHistory,
+  clearQueryHistory,
+  getCurrentSheetId,
+  setCurrentSheetId,
+} from '@/lib/store';
+import { getUnfinishedInventoryList, createNewSheet } from '@/db/api';
+import SheetSelectionModal from '@/components/SheetSelectionModal';
+import type { Product, QueryHistory, InventoryRecord } from '@/types/types';
 
 function ScannerOverlay() {
   return (
     <View className="absolute inset-0 items-center justify-center">
-      {/* 遮罩：上下两侧 */}
-      <View className="absolute top-0 left-0 right-0" style={{ height: '30%', backgroundColor: 'rgba(0,0,0,0.55)' }} />
-      <View className="absolute bottom-0 left-0 right-0" style={{ height: '30%', backgroundColor: 'rgba(0,0,0,0.55)' }} />
-      {/* 遮罩：左右两侧 */}
-      <View className="absolute left-0 top-[30%] bottom-[30%]" style={{ width: '10%', backgroundColor: 'rgba(0,0,0,0.55)' }} />
-      <View className="absolute right-0 top-[30%] bottom-[30%]" style={{ width: '10%', backgroundColor: 'rgba(0,0,0,0.55)' }} />
-      {/* 取景框 */}
+      <View
+        className="absolute top-0 left-0 right-0"
+        style={{ height: '30%', backgroundColor: 'rgba(0,0,0,0.55)' }}
+      />
+      <View
+        className="absolute bottom-0 left-0 right-0"
+        style={{ height: '30%', backgroundColor: 'rgba(0,0,0,0.55)' }}
+      />
+      <View
+        className="absolute left-0 top-[30%] bottom-[30%]"
+        style={{ width: '10%', backgroundColor: 'rgba(0,0,0,0.55)' }}
+      />
+      <View
+        className="absolute right-0 top-[30%] bottom-[30%]"
+        style={{ width: '10%', backgroundColor: 'rgba(0,0,0,0.55)' }}
+      />
       <View style={{ width: 240, height: 160, position: 'relative' }}>
-        {/* 四角对焦线 */}
         {[
           { top: 0, left: 0, borderTopWidth: 3, borderLeftWidth: 3 },
           { top: 0, right: 0, borderTopWidth: 3, borderRightWidth: 3 },
@@ -48,15 +75,16 @@ function ScannerOverlay() {
             }}
           />
         ))}
-        {/* 中心基准线 */}
-        <View style={{
-          position: 'absolute',
-          left: 0,
-          right: 0,
-          top: '50%',
-          height: 2,
-          backgroundColor: 'rgba(255,107,0,0.7)',
-        }} />
+        <View
+          style={{
+            position: 'absolute',
+            left: 0,
+            right: 0,
+            top: '50%',
+            height: 2,
+            backgroundColor: 'rgba(255,107,0,0.7)',
+          }}
+        />
       </View>
       <Text style={{ color: 'rgba(255,255,255,0.7)', fontSize: 12, marginTop: 12 }}>
         将条码对准取景框
@@ -68,6 +96,7 @@ function ScannerOverlay() {
 export default function ScanScreen() {
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ barcode?: string }>();
+  const router = useRouter();
   const [permission, requestPermission] = useCameraPermissions();
   const [isTorchOn, setIsTorchOn] = useState(false);
   const [isCameraActive, setIsCameraActive] = useState(false);
@@ -80,17 +109,131 @@ export default function ScanScreen() {
   const [showHistory, setShowHistory] = useState(false);
   const isScanning = useRef(false);
 
-  useFocusEffect(useCallback(() => {
-    loadHistory();
-    // 处理从首页传来的条码参数
-    if (params.barcode) {
-      handleBarcodeQuery(params.barcode);
+  // ===== 盘点单相关状态 =====
+  const [currentSheetId, setCurrentSheetIdState] = useState<string | null>(null);
+  const [currentSheetItems, setCurrentSheetItems] = useState<number>(0);
+  const [showSheetModal, setShowSheetModal] = useState(false);
+  const [unfinishedSheets, setUnfinishedSheets] = useState<InventoryRecord[]>([]);
+  const [loadingSheets, setLoadingSheets] = useState(false);
+
+  // ===== 获取或创建盘点单号 =====
+  const getOrCreateSheetId = async (): Promise<string> => {
+    // 1. 从本地读取
+    let sheetId = await getCurrentSheetId();
+    if (sheetId) {
+      setCurrentSheetIdState(sheetId);
+      try {
+        const sheets = await getUnfinishedInventoryList();
+        const found = sheets.find((s) => s.id === sheetId);
+        if (found) {
+          setCurrentSheetItems(found.totalItems || 0);
+        }
+      } catch (e) {
+        console.log('获取盘点单详情失败');
+      }
+      return sheetId;
     }
-    return () => {
-      setIsCameraActive(false);
-      setIsTorchOn(false);
-    };
-  }, [params.barcode]));
+
+    // 2. 获取未完成的盘点单
+    setLoadingSheets(true);
+    try {
+      const sheets = await getUnfinishedInventoryList();
+      setUnfinishedSheets(sheets);
+
+      if (sheets.length === 0) {
+        const newSheet = await createNewSheet('手机盘点');
+        await setCurrentSheetId(newSheet.sheetId);
+        setCurrentSheetIdState(newSheet.sheetId);
+        setCurrentSheetItems(0);
+        return newSheet.sheetId;
+      }
+
+      if (sheets.length === 1) {
+        await setCurrentSheetId(sheets[0].id);
+        setCurrentSheetIdState(sheets[0].id);
+        setCurrentSheetItems(sheets[0].totalItems || 0);
+        return sheets[0].id;
+      }
+
+      setShowSheetModal(true);
+      return new Promise((resolve) => {
+        (window as any).__resolveSheet = resolve;
+      });
+    } finally {
+      setLoadingSheets(false);
+    }
+  };
+
+  // ===== 弹窗选择回调 =====
+  const handleSheetSelect = async (selectedId: string | 'new' | 'clear') => {
+    setShowSheetModal(false);
+
+    if (selectedId === 'clear') {
+      await setCurrentSheetId('');
+      setCurrentSheetIdState(null);
+      setCurrentSheetItems(0);
+      await getOrCreateSheetId();
+      return;
+    }
+
+    let sheetId: string;
+    if (selectedId === 'new') {
+      const newSheet = await createNewSheet('手机盘点');
+      sheetId = newSheet.sheetId;
+      setCurrentSheetItems(0);
+    } else {
+      sheetId = selectedId;
+      const sheets = await getUnfinishedInventoryList();
+      const found = sheets.find((s) => s.id === sheetId);
+      setCurrentSheetItems(found?.totalItems || 0);
+    }
+
+    await setCurrentSheetId(sheetId);
+    setCurrentSheetIdState(sheetId);
+
+    if ((window as any).__resolveSheet) {
+      (window as any).__resolveSheet(sheetId);
+      (window as any).__resolveSheet = null;
+    }
+  };
+
+  // ===== 关闭弹窗 =====
+  const handleSheetModalClose = () => {
+    setShowSheetModal(false);
+    if (unfinishedSheets.length > 0) {
+      handleSheetSelect(unfinishedSheets[0].id);
+    } else {
+      handleSheetSelect('new');
+    }
+  };
+
+  // ===== 切换盘点单 =====
+  const handleSwitchSheet = async () => {
+    setLoadingSheets(true);
+    try {
+      const sheets = await getUnfinishedInventoryList();
+      setUnfinishedSheets(sheets);
+      setShowSheetModal(true);
+    } catch (error) {
+      Alert.alert('提示', '获取盘点单列表失败，请重试');
+    } finally {
+      setLoadingSheets(false);
+    }
+  };
+
+  useFocusEffect(
+    useCallback(() => {
+      loadHistory();
+      getOrCreateSheetId();
+      if (params.barcode) {
+        handleBarcodeQuery(params.barcode);
+      }
+      return () => {
+        setIsCameraActive(false);
+        setIsTorchOn(false);
+      };
+    }, [params.barcode])
+  );
 
   const loadHistory = async () => {
     const h = await getQueryHistory();
@@ -110,8 +253,7 @@ export default function ScanScreen() {
     }
 
     try {
-      const activeId = await getActiveAccountId();
-      const result = await queryProductByBarcode(barcode, activeId);
+      const result = await queryProductByBarcode(barcode);
       if (result) {
         setProduct(result);
         await addQueryHistory({
@@ -129,7 +271,6 @@ export default function ScanScreen() {
       setQueryError(`查询失败：${msg}`);
     } finally {
       setIsQuerying(false);
-      // 延迟1.5秒后允许再次扫码
       setTimeout(() => {
         isScanning.current = false;
       }, 1500);
@@ -195,7 +336,6 @@ export default function ScanScreen() {
     await loadHistory();
   };
 
-  // 相机激活时全屏显示
   if (isCameraActive && process.env.EXPO_OS !== 'web') {
     return (
       <View className="flex-1 bg-black">
@@ -205,13 +345,23 @@ export default function ScanScreen() {
           facing="back"
           enableTorch={isTorchOn}
           barcodeScannerSettings={{
-            barcodeTypes: ['ean13', 'ean8', 'qr', 'code128', 'code39', 'upc_a', 'upc_e', 'itf14', 'datamatrix'],
+            barcodeTypes: [
+              'ean13',
+              'ean8',
+              'qr',
+              'code128',
+              'code39',
+              'upc_a',
+              'upc_e',
+              'itf14',
+              'datamatrix',
+            ],
           }}
           onBarcodeScanned={onBarcodeScanned}
         />
         <ScannerOverlay />
-        {/* 顶部控制栏 */}
-        <View style={{ position: 'absolute', top: insets.top + 12, left: 0, right: 0 }}
+        <View
+          style={{ position: 'absolute', top: insets.top + 12, left: 0, right: 0 }}
           className="flex-row items-center justify-between px-5"
         >
           <Pressable
@@ -222,21 +372,25 @@ export default function ScanScreen() {
           </Pressable>
           <Text className="text-white font-semibold text-base">扫码识别</Text>
           <Pressable
-            onPress={() => setIsTorchOn(v => !v)}
+            onPress={() => setIsTorchOn((v) => !v)}
             className="w-10 h-10 rounded-full bg-black/50 items-center justify-center"
           >
-            {isTorchOn
-              ? <Flashlight size={20} color="#FFD54F" />
-              : <FlashlightOff size={20} color="#FFFFFF" />
-            }
+            {isTorchOn ? (
+              <Flashlight size={20} color="#FFD54F" />
+            ) : (
+              <FlashlightOff size={20} color="#FFFFFF" />
+            )}
           </Pressable>
         </View>
-        {/* 底部相册兜底 */}
-        <View style={{ position: 'absolute', bottom: insets.bottom + 16, left: 0, right: 0 }}
+        <View
+          style={{ position: 'absolute', bottom: insets.bottom + 16, left: 0, right: 0 }}
           className="items-center"
         >
           <Pressable
-            onPress={() => { setIsCameraActive(false); handlePickImage(); }}
+            onPress={() => {
+              setIsCameraActive(false);
+              handlePickImage();
+            }}
             className="flex-row items-center gap-2 bg-black/50 px-5 py-2.5 rounded-full"
           >
             <ImageIcon size={16} color="#FFFFFF" />
@@ -250,9 +404,32 @@ export default function ScanScreen() {
   return (
     <View className="flex-1 bg-background">
       <StatusBar style="light" backgroundColor="#1565C0" />
-      <View style={{ paddingTop: insets.top + 12, paddingBottom: 16 }} className="bg-primary px-5">
+      <View
+        style={{ paddingTop: insets.top + 12, paddingBottom: 16 }}
+        className="bg-primary px-5"
+      >
         <Text className="text-primary-foreground text-xl font-bold">扫码查询</Text>
         <Text className="text-primary-foreground/70 text-sm mt-0.5">扫描或输入商品条码</Text>
+      </View>
+
+      {/* ⭐ 当前盘点单信息卡 */}
+      <View className="bg-card mx-4 mt-3 px-4 py-3 rounded-xl border border-border flex-row items-center justify-between">
+        <View className="flex-1">
+          <Text className="text-xs text-muted-foreground">📋 当前盘点单</Text>
+          <Text className="text-sm font-bold text-foreground font-mono">
+            {currentSheetId || '未创建'}
+          </Text>
+          <Text className="text-xs text-muted-foreground mt-0.5">
+            已录 <Text className="text-primary font-semibold">{currentSheetItems}</Text> 个商品
+          </Text>
+        </View>
+        <Pressable
+          onPress={handleSwitchSheet}
+          className="flex-row items-center gap-1 bg-primary/10 px-3 py-1.5 rounded-lg"
+        >
+          <RefreshCw size={14} color="#1565C0" />
+          <Text className="text-primary text-xs font-semibold">切换</Text>
+        </Pressable>
       </View>
 
       <KeyboardAvoidingView
@@ -264,23 +441,24 @@ export default function ScanScreen() {
           contentInsetAdjustmentBehavior="automatic"
           keyboardShouldPersistTaps="handled"
         >
-          {/* 扫码按钮 */}
           <Pressable
             onPress={openCamera}
             className="bg-primary rounded-xl p-6 items-center active:opacity-80"
             style={{ borderCurve: 'continuous' }}
           >
             <ScanLine size={48} color="#FFFFFF" />
-            <Text className="text-primary-foreground font-bold text-lg mt-3">
-              点击扫码
-            </Text>
+            <Text className="text-primary-foreground font-bold text-lg mt-3">点击扫码</Text>
             <Text className="text-primary-foreground/70 text-sm mt-1">
-              {process.env.EXPO_OS === 'web' ? '网页端不支持实时扫码' : '支持 EAN/QR/Code128 等条码'}
+              {process.env.EXPO_OS === 'web'
+                ? '网页端不支持实时扫码'
+                : '支持 EAN/QR/Code128 等条码'}
             </Text>
           </Pressable>
 
-          {/* 手动输入 */}
-          <View className="bg-card rounded-xl p-4 border border-border" style={{ borderCurve: 'continuous' }}>
+          <View
+            className="bg-card rounded-xl p-4 border border-border"
+            style={{ borderCurve: 'continuous' }}
+          >
             <Text className="text-sm font-semibold text-foreground mb-3">手动输入条码</Text>
             <View className="flex-row gap-2">
               <TextInput
@@ -301,7 +479,6 @@ export default function ScanScreen() {
             </View>
           </View>
 
-          {/* 从相册选图 */}
           <Pressable
             onPress={handlePickImage}
             className="bg-card rounded-xl p-4 border border-border flex-row items-center gap-3 active:opacity-80"
@@ -314,62 +491,89 @@ export default function ScanScreen() {
             </View>
           </Pressable>
 
-          {/* 查询中 */}
           {isQuerying && (
-            <View className="bg-card rounded-xl p-6 border border-border items-center gap-3" style={{ borderCurve: 'continuous' }}>
+            <View
+              className="bg-card rounded-xl p-6 border border-border items-center gap-3"
+              style={{ borderCurve: 'continuous' }}
+            >
               <ActivityIndicator size="large" color="#1565C0" />
               <Text className="text-muted-foreground text-sm">正在查询商品信息...</Text>
             </View>
           )}
 
-          {/* 错误提示 */}
           {queryError && (
-            <View className="bg-destructive/10 rounded-xl p-4 border border-destructive/30" style={{ borderCurve: 'continuous' }}>
+            <View
+              className="bg-destructive/10 rounded-xl p-4 border border-destructive/30"
+              style={{ borderCurve: 'continuous' }}
+            >
               <Text className="text-destructive text-sm font-medium">{queryError}</Text>
             </View>
           )}
 
-          {/* 商品查询结果 */}
           {product && !isQuerying && (
             <ProductCard product={product} barcode={lastBarcode} />
           )}
 
-          {/* 查询历史 */}
           {history.length > 0 && (
-            <View className="bg-card rounded-xl border border-border overflow-hidden" style={{ borderCurve: 'continuous' }}>
+            <View
+              className="bg-card rounded-xl border border-border overflow-hidden"
+              style={{ borderCurve: 'continuous' }}
+            >
               <View className="flex-row items-center justify-between px-4 py-3 border-b border-border">
                 <View className="flex-row items-center gap-2">
                   <Clock size={16} color="#1565C0" />
                   <Text className="text-sm font-semibold text-foreground">查询历史</Text>
                 </View>
                 <View className="flex-row gap-2">
-                  <Pressable onPress={() => setShowHistory(v => !v)} className="px-2 py-1">
-                    <Text className="text-xs text-primary">{showHistory ? '收起' : `展开(${history.length})`}</Text>
+                  <Pressable
+                    onPress={() => setShowHistory((v) => !v)}
+                    className="px-2 py-1"
+                  >
+                    <Text className="text-xs text-primary">
+                      {showHistory ? '收起' : `展开(${history.length})`}
+                    </Text>
                   </Pressable>
                   <Pressable onPress={handleClearHistory} className="px-2 py-1">
                     <Trash2 size={14} color="#C62828" />
                   </Pressable>
                 </View>
               </View>
-              {showHistory && history.slice(0, 10).map((item, idx) => (
-                <Pressable
-                  key={item.id}
-                  onPress={() => handleHistoryItem(item)}
-                  className={`flex-row items-center justify-between px-4 py-3 active:bg-secondary ${idx < history.slice(0, 10).length - 1 ? 'border-b border-border' : ''}`}
-                >
-                  <View className="flex-1 mr-3">
-                    <Text className="text-sm font-medium text-foreground" numberOfLines={1}>{item.product_name}</Text>
-                    <Text className="text-xs text-muted-foreground mt-0.5">{item.barcode}</Text>
-                  </View>
-                  <Text className="text-xs text-muted-foreground">
-                    {new Date(item.queried_at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}
-                  </Text>
-                </Pressable>
-              ))}
+              {showHistory &&
+                history.slice(0, 10).map((item, idx) => (
+                  <Pressable
+                    key={item.id}
+                    onPress={() => handleHistoryItem(item)}
+                    className={`flex-row items-center justify-between px-4 py-3 active:bg-secondary ${
+                      idx < history.slice(0, 10).length - 1 ? 'border-b border-border' : ''
+                    }`}
+                  >
+                    <View className="flex-1 mr-3">
+                      <Text className="text-sm font-medium text-foreground" numberOfLines={1}>
+                        {item.product_name}
+                      </Text>
+                      <Text className="text-xs text-muted-foreground mt-0.5">{item.barcode}</Text>
+                    </View>
+                    <Text className="text-xs text-muted-foreground">
+                      {new Date(item.queried_at).toLocaleTimeString('zh-CN', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </Text>
+                  </Pressable>
+                ))}
             </View>
           )}
         </ScrollView>
       </KeyboardAvoidingView>
+
+      {/* 选择盘点单弹窗 */}
+      <SheetSelectionModal
+        visible={showSheetModal}
+        sheets={unfinishedSheets}
+        loading={loadingSheets}
+        onSelect={handleSheetSelect}
+        onClose={handleSheetModalClose}
+      />
     </View>
   );
 }
@@ -381,10 +585,14 @@ function ProductCard({ product, barcode }: { product: Product; barcode: string }
     <Pressable
       className="bg-card rounded-xl border border-border overflow-hidden active:opacity-90"
       style={{ borderCurve: 'continuous' }}
-      onPress={() => router.push({ pathname: '/product-detail', params: { barcode } } as never)}
+      onPress={() =>
+        router.push({ pathname: '/product-detail', params: { barcode } } as never)
+      }
     >
       <View className="bg-primary/10 px-4 py-2.5 border-b border-border">
-        <Text className="text-primary text-xs font-semibold">✓ 查询成功 - 条码：{barcode}</Text>
+        <Text className="text-primary text-xs font-semibold">
+          ✓ 查询成功 - 条码：{barcode}
+        </Text>
       </View>
       <View className="p-4 gap-2">
         <Text className="text-lg font-bold text-foreground">{product.name}</Text>
@@ -409,7 +617,9 @@ function InfoRow({ label, value, highlight }: { label: string; value: string; hi
   return (
     <View className="flex-row justify-between items-center">
       <Text className="text-xs text-muted-foreground">{label}</Text>
-      <Text className={`text-sm font-medium ${highlight ? 'text-primary' : 'text-foreground'}`}>{value}</Text>
+      <Text className={`text-sm font-medium ${highlight ? 'text-primary' : 'text-foreground'}`}>
+        {value}
+      </Text>
     </View>
   );
 }
