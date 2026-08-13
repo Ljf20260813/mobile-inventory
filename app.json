@@ -31,7 +31,6 @@
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
-      "expo-asset",
       "expo-sqlite",
       "expo-font",
       "expo-system-ui",
