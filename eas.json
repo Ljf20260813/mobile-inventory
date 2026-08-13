@@ -8,15 +8,11 @@
       "android": {
         "buildType": "apk"
       },
-      "env": {
-        "EXPO_NO_DOTENV": "1"
-      },
-      "steps": {
-        "preinstall": "npm install"
-      }
+      "autoInstall": true
     },
     "production": {
-      "autoIncrement": true
+      "autoIncrement": true,
+      "autoInstall": true
     }
   }
 }
