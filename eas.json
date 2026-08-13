@@ -8,11 +8,12 @@
       "android": {
         "buildType": "apk"
       },
-      "autoInstall": true
+      "env": {
+        "EXPO_NO_DOTENV": "1"
+      }
     },
     "production": {
-      "autoIncrement": true,
-      "autoInstall": true
+      "autoIncrement": true
     }
   }
 }
