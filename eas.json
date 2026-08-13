@@ -3,14 +3,16 @@
     "appVersionSource": "remote"
   },
   "build": {
-    "development": {
-      "developmentClient": true,
-      "distribution": "internal"
-    },
     "preview": {
       "distribution": "internal",
       "android": {
         "buildType": "apk"
+      },
+      "env": {
+        "EXPO_NO_DOTENV": "1"
+      },
+      "steps": {
+        "preinstall": "npm install"
       }
     },
     "production": {
